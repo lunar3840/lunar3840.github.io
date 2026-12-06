@@ -528,6 +528,17 @@ html{scroll-padding-bottom:calc(var(--action-bar-height, 52px) + 16px)}
 .contact-list .pill{font-size:13.5px;padding:.5em .85em}
 @media(max-width:980px){.contact-block{grid-template-columns:1fr}.namecard{width:min(100%,440px)}}
 @media(max-width:480px){.contact-list>div{grid-template-columns:1fr;padding:14px 16px}.doc-card{grid-template-columns:72px minmax(0,1fr)}.doc-cover{padding:8px}.doc-cover span{font-size:12px}}
+
+/* 2026-12-06: left-rail clicks flash their heading; experience timeline labels and game filter */
+.section-label h3.outline-flash,.detail h2.outline-flash{animation:outline-flash 1.4s ease-out}
+@keyframes outline-flash{0%,30%{background:var(--acc-soft);box-shadow:0 0 0 6px var(--acc-soft)}100%{background:transparent;box-shadow:0 0 0 6px transparent}}
+@media (prefers-reduced-motion:reduce){.section-label h3.outline-flash,.detail h2.outline-flash{animation:none;background:var(--acc-soft);box-shadow:0 0 0 6px var(--acc-soft)}}
+.history-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:0 0 20px}
+.history-toolbar .work-count{margin:0}
+.history-kinds{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px}
+.history-kind{display:inline-flex;align-items:center;border:1px solid #d6d8db;padding:3px 8px;font-weight:700;font-size:12.5px;line-height:1.2;color:#41454a;background:#f6f6f7}
+.history-kind.game{border-color:#b9c8f5;background:#e8eeff;color:#143fc4}
+.profile-history article.history-game:before{border-color:#174cea;background:#174cea}
 </style></head><body>
 <section id="intro" aria-label="포트폴리오 시작 화면">
   <div id="world" aria-hidden="true"><div id="screen"><div id="screen-off"><span id="off-label"></span></div></div></div>
@@ -832,6 +843,25 @@ function initializeDetailOutline(detail,rail){
   if(!pageEntry||!sections.length){keepTocEntryVisible(rail,pageEntry);return;}
 
   const headings=[$("h2",detail),...sections.map(section=>$("h3",section))];
+  // A section near the end cannot scroll up to the top, and a short page may not scroll at all.
+  // The clicked entry is marked at once and kept while its own scroll runs, and the heading flashes,
+  // so every click answers.
+  let active=-1,clickScroll=false,settle=0;
+  const release=()=>{clickScroll=false;};
+  function setActive(index){
+    if(index===active)return;
+    if(active>=0)buttons[active].removeAttribute("aria-current");
+    buttons[index].setAttribute("aria-current","location");
+    keepTocEntryVisible(rail,buttons[index]);
+    active=index;
+  }
+  function flash(heading){
+    heading.classList.remove("outline-flash");
+    void heading.offsetWidth;
+    heading.classList.add("outline-flash");
+    clearTimeout(heading.flashTimer);
+    heading.flashTimer=setTimeout(()=>heading.classList.remove("outline-flash"),1500);
+  }
   const buttons=headings.map((heading,index)=>{
     const button=document.createElement("button");
     button.className="toc-entry child section-entry"+(pageEntry.classList.contains("nested")?" nested-section":"");
@@ -839,28 +869,30 @@ function initializeDetailOutline(detail,rail){
     button.textContent=index?heading.textContent:"개요";
     heading.tabIndex=-1;
     button.addEventListener("click",()=>{
+      clickScroll=true;clearTimeout(settle);settle=setTimeout(release,700);
+      setActive(index);
       detail.scrollTo({top:index?detail.scrollTop+heading.getBoundingClientRect().top-detail.getBoundingClientRect().top-16:0,behavior:mq.matches?"instant":"smooth"});
       heading.focus({preventScroll:true});
+      flash(heading);
     });
     return button;
   });
   pageEntry.after(...buttons);
 
-  let active=-1;
   function update(){
     const boundary=detail.getBoundingClientRect().top+Math.min(96,detail.clientHeight/3);
-    const atEnd=detail.scrollTop>0&&detail.scrollHeight-detail.clientHeight-detail.scrollTop<2;
+    const atEnd=detail.scrollTop>0&&detail.scrollHeight-detail.clientHeight-detail.scrollTop<4;
     let index=0;
     for(let i=1;i<headings.length;i++){
       if(atEnd||headings[i].getBoundingClientRect().top<=boundary)index=i;
     }
-    if(index===active)return;
-    if(active>=0)buttons[active].removeAttribute("aria-current");
-    buttons[index].setAttribute("aria-current","location");
-    keepTocEntryVisible(rail,buttons[index]);
-    active=index;
+    setActive(index);
   }
-  detail.addEventListener("scroll",update,{passive:true});
+  detail.addEventListener("scroll",()=>{
+    if(clickScroll){clearTimeout(settle);settle=setTimeout(release,180);return;}
+    update();
+  },{passive:true});
+  ["wheel","touchstart","keydown"].forEach(type=>detail.addEventListener(type,release,{passive:true}));
   update();
 }
 let revealObserver=null;
@@ -902,6 +934,7 @@ function render(key,{record=true,scrollTop=0,section=null}={}){
   const accent=accentOf(key),finished=markRead(key),charge=chargeNow();
   detailHost.innerHTML='<div class="shell detail-shell" data-accent="'+accent.name+'" style="--chip:'+accent.color+'"><header class="detail-top"><span class="section-chip" aria-hidden="true"><img alt="" src="'+pack[accent.img]+'"></span><h1>'+c.title+'</h1><div class="status" title="읽지 않은 페이지만큼 배터리가 남습니다">'+Math.round(displayedCharge)+'% <span class="battery" aria-hidden="true"><i style="--charge:'+displayedCharge+'%"></i></span></div></header><div class="detail-grid">'+tocHTML(key)+'<article class="detail" tabindex="0" aria-labelledby="detail-heading"><div class="detail-content">'+(c.eyebrow?'<p class="eyebrow">'+c.eyebrow+'</p>':'')+'<h2 id="detail-heading" tabindex="-1">'+c.heading+'</h2>'+result+lead+c.body()+'</div></article></div><footer class="bar">'+navigation+'<div class="actions"><button data-sound aria-pressed="'+!muted+'">'+(muted?'효과음 꺼짐':'효과음 켜짐')+'</button><button data-action="leave">종료</button></div></footer></div>';
   initializeLibrary();
+  initializeHistoryFilter();
   initializeProjectTools();
   if(project)initializeCaseViewer(project);
   else if(key==="about")initializeCaseViewer(lectureGallery);
@@ -1439,6 +1472,8 @@ function workCard(project){
 }
 const sectionLabel=(title,sub="")=>'<div class="section-label"><h3>'+title+'</h3>'+(sub?'<span>'+sub+'</span>':"")+'</div>';
 const portfolioState={category:"all",query:""};
+// 2026-12-06: the experience timeline opens on the game journey; "전체" brings back every step.
+let historyFilter="game";
 const rotationDelay=5000;
 function slideRotation(advance){
   let timer=null;
@@ -1471,6 +1506,25 @@ function refreshLibrary(){
   grid.innerHTML=matches.length?matches.map(workCard).join(""):'<p class="archive-empty">조건에 맞는 작업이 없습니다. 검색어나 분야를 바꿔보세요.</p>';
   observeReveals(grid,$(".detail",detailHost));
   $$("[data-filter]",detailHost).forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.filter===portfolioState.category)));
+}
+function historyCountText(shown,total){
+  return historyFilter==="game"?"게임과 관련된 경험 "+shown+"개만 보고 있습니다 · ‘전체’에서 서비스 디자인·리서치·강의 경험까지 볼 수 있습니다":"전체 경험 "+total+"개 · 파란 점과 ‘게임’ 표시가 게임과 관련된 경험입니다";
+}
+function historyToolbarHTML(rows){
+  const games=rows.filter(([kind])=>kind.game).length;
+  return '<div class="history-toolbar"><div class="work-filters" role="group" aria-label="경험 보기">'+[["game","게임 관련 "+games],["all","전체 "+rows.length]].map(([id,label])=>'<button type="button" class="work-filter" data-history-filter="'+id+'" aria-pressed="'+(id===historyFilter)+'">'+label+'</button>').join("")+'</div><p id="history-count" class="work-count" role="status">'+historyCountText(historyFilter==="game"?games:rows.length,rows.length)+'</p></div>';
+}
+function applyHistoryFilter(){
+  const rows=$$(".profile-history article",detailHost);if(!rows.length)return;
+  rows.forEach(row=>{row.hidden=historyFilter==="game"&&row.dataset.game!=="true";});
+  $$("[data-history-filter]",detailHost).forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.historyFilter===historyFilter)));
+  $("#history-count",detailHost).textContent=historyCountText(rows.filter(row=>!row.hidden).length,rows.length);
+}
+function initializeHistoryFilter(){
+  $$("[data-history-filter]",detailHost).forEach(b=>b.addEventListener("click",()=>{
+    if(historyFilter===b.dataset.historyFilter)return;
+    historyFilter=b.dataset.historyFilter;tone("move");applyHistoryFilter();
+  }));
 }
 function initializeLibrary(){
   const query=$("#work-query",detailHost);if(!query)return;
@@ -1892,18 +1946,18 @@ function profileHTML(){
     ["연락처","ehojin0415@gmail.com"]
   ];
   const activityRows=[
-    ["학업 · 출발점","산업공학과 서비스디자인","금오공과대학교 산업공학과에서 사람의 행동과 선택을 살피고, 관찰·인터뷰를 화면과 서비스의 설계로 연결하는 방법을 공부했습니다.","turtle"],
-    ["2023","METEL · 메타버스 숙박 예약","숙소의 정보와 서비스를 공간으로 살펴보는 플랫폼에 3인 팀으로 참여했습니다. 제2회 동북권 메타버스 창작자 경진대회에서 팀으로 수상했습니다.","metaverse"],
-    ["2024","사용자 리서치와 팀 프로젝트","‘거북이를 날다’의 인터뷰·UX/UI, VENTA X 휴리스틱 사용성 평가, 시민정책디자인단, KOMIA와 Tosian VR 프로젝트에 참여하며 사용자·지역·공간으로 작업 범위를 넓혔습니다.","others"],
-    ["2024","구미라면축제 · VR 슈팅 팀장","다른 전공의 팀원을 모아 첫 Unity VR 프로젝트를 진행했습니다. 게임 기획·모델링, 일정 조율과 축제 현장 운영을 맡았고, 축제 후에는 같은 게임으로 동북권 메타버스 창작자 경진대회 개발과제 신청서와 작품소개서를 대표로 작성했습니다.","project1"],
-    ["2024 · 디자인 동아리 치즈","Blender 강의 · 경험 공유","디자인 동아리 ‘치즈’에서 Blender 강의를 진행했습니다. 오브젝트 조작과 단축키부터 ‘돼지콘’ 캐릭터 모델링 실습까지, 도구를 쓰며 쌓은 경험을 구성원에게 설명하고 공유했습니다.","lecture","강의 자료 보기"],
-    ["2024 2학기 · 학과 멘토링","UX 디자인 과목 TA 멘토","학과 TA 멘토링 프로그램으로 UX 디자인 과목의 세 팀(육아 커뮤니티 앱·시각장애인 서비스·반려견 산책 플랫폼)을 11일·31시간 동안 도왔습니다. Figma·Blender 기초와 더블 다이아몬드 프로세스를 설명하고, 휴리스틱 사용성 평가에 평가자로 참여했으며 발표 자료와 보고서를 함께 점검했습니다."],
-    ["2024.12–2025.01","KPR 공모전 · Dolby whenever 팀장","제22회 KPR 대학생 PR 아이디어 공모전의 돌비 과제를 2인 팀 팀장으로 기획했습니다. 대구 동성로에서 75명 현장 설문을 직접 진행하고, AI 영상 프롬프트를 맡아 Sora로 PR 영상의 CG 장면을 만들었습니다.","dolby"],
-    ["2025.06","종합설계 · DSS 드론 사격 VR 시뮬레이터","드론 대공 사격 훈련을 주제로 페르소나·고객여정지도·서비스 플로우를 혼자 설계하고, Unity VR 프로토타입을 만들어 7명에게 평가받았습니다.","dss"],
-    ["2025","구미 2030 여성포럼","서비스 디자이너를 보조하며 행사 운영을 지원했습니다. 참가자의 경험을 듣고 지역의 문제를 함께 살피는 서비스디자인 현장에 참여했습니다.","forum"],
-    ["2026.05 공개작부터","김호댕 채널 · 게임 영상 편집","이후 대부분의 롱폼 편집을 담당했습니다. 장면 선택·순서 구성·컷 편집을 직접 진행하고, 자막과 효과로 게임의 흐름을 전달했습니다.","editing"],
-    ["2026","로블록스 EXIT-4 · Stage D와 공통 UI","5인 팀의 로블록스 익스트랙션 슈터에서 마지막 스테이지의 레벨 디자인과 공통 UI를 맡았습니다. 무기·방어구의 티어별 밸런스 기준을 문서로 정리해 후임 기획자에게 인계했습니다.","roblox"],
-    ["현재 진행 중","익스트랙션 개인 개발 · 작업 도구 개선","PC 싱글플레이 탑뷰 익스트랙션 슈팅 게임을 기획·제작합니다. 규칙과 UX는 직접 정하고 구현·자산 제작은 AI와 나누며, 기획 라이브러리·데이터 편집기로 결정과 수치를 기록합니다. 영상 작업에서는 FilmCraft의 사용 불편을 요구사항으로 정리하고 AI 보조 개선 결과를 검증합니다.","project2"]
+    [{field:"서비스 디자인"},"학업 · 출발점","산업공학과 서비스디자인","금오공과대학교 산업공학과에서 사람의 행동과 선택을 살피고, 관찰·인터뷰를 화면과 서비스의 설계로 연결하는 방법을 공부했습니다.","turtle"],
+    [{field:"메타버스"},"2023","METEL · 메타버스 숙박 예약","숙소의 정보와 서비스를 공간으로 살펴보는 플랫폼에 3인 팀으로 참여했습니다. 제2회 동북권 메타버스 창작자 경진대회에서 팀으로 수상했습니다.","metaverse"],
+    [{field:"리서치 · VR"},"2024","사용자 리서치와 팀 프로젝트","‘거북이를 날다’의 인터뷰·UX/UI, VENTA X 휴리스틱 사용성 평가, 시민정책디자인단, KOMIA와 Tosian VR 프로젝트에 참여하며 사용자·지역·공간으로 작업 범위를 넓혔습니다.","others"],
+    [{field:"VR 슈팅 게임",game:true},"2024","구미라면축제 · VR 슈팅 팀장","다른 전공의 팀원을 모아 첫 Unity VR 프로젝트를 진행했습니다. 게임 기획·모델링, 일정 조율과 축제 현장 운영을 맡았고, 축제 후에는 같은 게임으로 동북권 메타버스 창작자 경진대회 개발과제 신청서와 작품소개서를 대표로 작성했습니다.","project1"],
+    [{field:"강의"},"2024 · 디자인 동아리 치즈","Blender 강의 · 경험 공유","디자인 동아리 ‘치즈’에서 Blender 강의를 진행했습니다. 오브젝트 조작과 단축키부터 ‘돼지콘’ 캐릭터 모델링 실습까지, 도구를 쓰며 쌓은 경험을 구성원에게 설명하고 공유했습니다.","lecture","강의 자료 보기"],
+    [{field:"멘토링"},"2024 2학기 · 학과 멘토링","UX 디자인 과목 TA 멘토","학과 TA 멘토링 프로그램으로 UX 디자인 과목의 세 팀(육아 커뮤니티 앱·시각장애인 서비스·반려견 산책 플랫폼)을 11일·31시간 동안 도왔습니다. Figma·Blender 기초와 더블 다이아몬드 프로세스를 설명하고, 휴리스틱 사용성 평가에 평가자로 참여했으며 발표 자료와 보고서를 함께 점검했습니다."],
+    [{field:"PR 공모전"},"2024.12–2025.01","KPR 공모전 · Dolby whenever 팀장","제22회 KPR 대학생 PR 아이디어 공모전의 돌비 과제를 2인 팀 팀장으로 기획했습니다. 대구 동성로에서 75명 현장 설문을 직접 진행하고, AI 영상 프롬프트를 맡아 Sora로 PR 영상의 CG 장면을 만들었습니다.","dolby"],
+    [{field:"VR 사격 시뮬레이터",game:true},"2025.06","종합설계 · DSS 드론 사격 VR 시뮬레이터","드론 대공 사격 훈련을 주제로 페르소나·고객여정지도·서비스 플로우를 혼자 설계하고, Unity VR 프로토타입을 만들어 7명에게 평가받았습니다.","dss"],
+    [{field:"서비스 디자인"},"2025","구미 2030 여성포럼","서비스 디자이너를 보조하며 행사 운영을 지원했습니다. 참가자의 경험을 듣고 지역의 문제를 함께 살피는 서비스디자인 현장에 참여했습니다.","forum"],
+    [{field:"게임 영상 편집",game:true},"2026.05 공개작부터","김호댕 채널 · 게임 영상 편집","이후 대부분의 롱폼 편집을 담당했습니다. 장면 선택·순서 구성·컷 편집을 직접 진행하고, 자막과 효과로 게임의 흐름을 전달했습니다.","editing"],
+    [{field:"로블록스 게임",game:true},"2026","로블록스 EXIT-4 · Stage D와 공통 UI","5인 팀의 로블록스 익스트랙션 슈터에서 마지막 스테이지의 레벨 디자인과 공통 UI를 맡았습니다. 무기·방어구의 티어별 밸런스 기준을 문서로 정리해 후임 기획자에게 인계했습니다.","roblox"],
+    [{field:"PC 게임 개발",game:true},"현재 진행 중","익스트랙션 개인 개발 · 작업 도구 개선","PC 싱글플레이 탑뷰 익스트랙션 슈팅 게임을 기획·제작합니다. 규칙과 UX는 직접 정하고 구현·자산 제작은 AI와 나누며, 기획 라이브러리·데이터 편집기로 결정과 수치를 기록합니다. 영상 작업에서는 FilmCraft의 사용 불편을 요구사항으로 정리하고 AI 보조 개선 결과를 검증합니다.","project2"]
   ];
   const tools=[
     ["화면·게임 제작",[["Figma","앱·게임 UI 시안과 화면 흐름, 컴포넌트를 구성합니다. ‘거북이를 날다’와 출격 준비 UI에 활용했고, 익스트랙션에서는 Figma 21개 화면을 Unity 실행 상태와 대조했습니다.","turtle"],["Unity","게임 프로토타입과 플레이 화면을 구현합니다. 라면축제 VR, DSS 드론 사격 VR 시뮬레이터, 익스트랙션 개인 개발과 SRPG 프로토타입에 사용했습니다.","project1"]]],
@@ -1932,7 +1986,7 @@ function profileHTML(){
   return '<div class="profile-panel profile-intro">'+mediaImage("profile","카메라를 든 이호진")+'<div><p class="profile-kicker">금오공과대학교 산업공학과 · 서비스디자인</p><h3>이호진</h3><p class="profile-role-interest">게임 UX·시스템·콘텐츠 기획을 희망합니다.</p><p>플레이어가 상황을 이해하고 다음 행동을 고르는 흐름을 설계하고 싶습니다.<br>라면축제 VR 부스에서 관람객의 플레이를 현장에서 지켜봤고,<br>로블록스 팀 프로젝트에서는 마지막 스테이지의 레벨과 공통 UI를 맡았습니다.<br>지금은 개인 게임 ‘익스트랙션’의 규칙·화면·수치를 직접 정하고, AI로 구현한 결과를 플레이하며 승인하거나 반려합니다.</p><dl class="profile-facts">'+facts.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+value+'</dd></div>').join("")+'</dl><div class="case-links">'+jump("project2","익스트랙션 개발 보기")+jump("project1","라면축제 VR 보기")+jump("contact","연락하기")+'</div></div></div>'+
     '<div class="profile-summary" aria-label="대표 경험 요약">'+highlights.map(([tag,title,copy,to])=>'<article><span>'+tag+'</span><h4>'+title+'</h4><p>'+copy+'</p>'+jump(to,"관련 작업")+'</article>').join("")+'</div>'+
     '<section id="profile-motivation" class="profile-section" data-outline>'+sectionLabel("게임 기획을 선택한 계기","MOTIVATION")+'<article class="profile-draft">'+motivationVisualHTML()+'<span class="profile-draft-label">구미라면축제에서 시작된 관심</span><h4>플레이가 시작되고 끝나는 순간까지 설계하고 싶습니다.</h4><p>구미라면축제에서 VR 슈팅 게임을 만들고 부스를 운영하며, 제가 기획한 게임을 관람객이 직접 플레이하는 과정을 경험했습니다. 게임이 끝난 뒤 점수가 운영용 모니터에만 표시되는 상황에서는, 참가자가 헤드셋을 벗기 전에 기록을 맞혀 보도록 진행 방식을 바꿨습니다.</p><p>이 경험은 게임의 규칙과 화면, 안내와 결과 확인까지 하나의 흐름으로 바라보는 계기가 됐습니다. 플레이어가 지금 무엇을 이해하고 어떤 행동을 선택하는지 고민하는 일에 흥미를 느꼈고, 사용자 경험을 중심으로 게임을 기획하고 싶다는 방향을 잡았습니다.</p><p>현재 제작 중인 익스트랙션에서는 이 관심을 ‘더 수색할지, 탈출할지’를 고르는 출격 흐름과 수납·치료 UX로 이어가고 있습니다. 규칙을 직접 정하고 실제로 플레이하며, 선택과 결과가 이해하기 쉬운 경험으로 연결되는지 확인합니다.</p><div class="case-links">'+jump("project1","계기가 된 라면축제")+jump("project2","현재의 익스트랙션 작업")+'</div></article></section>'+
-    '<section id="profile-history" class="profile-section" data-outline>'+sectionLabel("경험이 이어진 과정","EXPERIENCE")+'<p class="profile-section-note">사용자를 이해하는 공부에서 출발해, 직접 만들고 현장에서 확인하고 콘텐츠로 전달하는 경험을 쌓았습니다.</p><div class="profile-history">'+activityRows.map(([date,title,description,to,label])=>'<article><p class="history-date">'+date+'</p><div><h4>'+title+'</h4><p>'+description+'</p>'+(to==="lecture"?lectureButton(label):to?jump(to,label||"관련 작업 자세히 보기"):"")+'</div></article>').join("")+'</div></section>'+
+    '<section id="profile-history" class="profile-section" data-outline>'+sectionLabel("경험이 이어진 과정","EXPERIENCE")+'<p class="profile-section-note">사용자를 이해하는 공부에서 출발해, 직접 만들고 현장에서 확인하고 콘텐츠로 전달하는 경험을 쌓았습니다.</p>'+historyToolbarHTML(activityRows)+'<div class="profile-history">'+activityRows.map(([kind,date,title,description,to,label])=>'<article'+(kind.game?' class="history-game" data-game="true"':'')+(historyFilter==="game"&&!kind.game?' hidden':'')+'><p class="history-date">'+date+'</p><div><div class="history-kinds">'+(kind.game?'<span class="history-kind game">게임</span>':'')+'<span class="history-kind">'+kind.field+'</span></div><h4>'+title+'</h4><p>'+description+'</p>'+(to==="lecture"?lectureButton(label):to?jump(to,label||"관련 작업 자세히 보기"):"")+'</div></article>').join("")+'</div></section>'+
     '<section id="profile-strengths" class="profile-section" data-outline>'+sectionLabel("방향과 강점","CAPABILITIES")+'<p class="profile-section-note">규칙을 정하고 직접 확인하는 일, 정보를 전달하는 흐름을 설계하는 일, 사용자를 만나 문제를 정의하는 일을 강점으로 연결하고 있습니다. 아래는 각 강점이 드러난 작업입니다.</p><div class="profile-evidence-list">'+evidence.map((item,index)=>'<article class="profile-evidence'+(index<2?' profile-evidence-featured':'')+'"><button class="profile-evidence-image" data-action="'+item.to+'" aria-label="'+item.context+' 프로젝트 보기">'+mediaImage(item.image,item.context,'loading="lazy"')+'</button><div><p class="profile-evidence-context">'+item.context+'</p><h4>'+item.title+'</h4><p>'+item.copy+'</p><p class="profile-lesson">'+item.lesson+'</p>'+jump(item.to,"사례 자세히 보기")+'</div></article>').join("")+'</div>'+figure("direction","기존 PR 문서 · 방향과 강점 보기")+'</section>'+
     '<section id="profile-tools" class="profile-section" data-outline>'+sectionLabel("사용 도구와 실제 활용","TOOLS")+'<p class="profile-section-note">어떤 도구를 얼마나 안다고 쓰기보다, 실제 작업에서 무엇에 사용했는지 보여드립니다.</p><div class="profile-tool-grid">'+tools.flatMap(([group,entries])=>entries.map(([name,description,to,linkLabel="활용 사례"])=>'<article class="profile-tool-card"><div class="profile-tool-heading"><div class="profile-tool-icons">'+toolIcons[name].map(id=>mediaImage("tool-"+id,"",'loading="lazy"')).join("")+'</div><span>'+group+'</span></div><h4>'+name+'</h4><p>'+description+'</p>'+(to==="lecture"?lectureButton(linkLabel):jump(to,linkLabel))+'</article>')).join("")+'</div></section>'+
     '<section id="profile-workflow" class="profile-section" data-outline>'+sectionLabel("작업 방식과 AI 활용","WORKFLOW")+'<p class="profile-section-note">문제를 정리하고, 직접 만들어 확인합니다. 문서·화면 설계·모델링·구현 도구는 프로젝트에 맞게 조합하고, 완성된 결과가 실제 경험으로 이어지는지 확인합니다.</p><div class="profile-process">'+process.map(([title,copy,output])=>'<article><h4>'+title+'</h4><p>'+copy+'</p><span>'+output+'</span></article>').join("")+'</div><div class="editing-ownership profile-ownership"><div><strong>직접 판단하고 담당하는 일</strong><p>문제 정의와 게임 규칙·화면 흐름, 제작안의 승인·반려, 영상의 장면 선택·순서 구성·컷 편집, 연출 기준과 최종 검수.</p></div><div><strong>AI로 보조하는 일</strong><p>Unity 구현과 입력 시험, Tripo·Blender 자산 초안, 자막 초안과 서식·반복 배치, 파일 검사. 요구사항과 승인 기준은 직접 정하고 결과를 플레이·재생하며 수정합니다.</p></div></div>'+figure("work","기존 PR 문서 · 작업 방식과 지원 동기 보기")+'</section>'+
